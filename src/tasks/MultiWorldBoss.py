@@ -28,11 +28,11 @@ class MultiWorldBossTask(BaseQRSLTask):
 
         boss_options = [
             '罗贝拉格', '阿波菲斯', '急冻机甲', '露琪亚', '巴巴罗萨',
-            '伦迪尔', '玛格玛', '科尔顿', '朱厌', '玄鸦', '饕餮',
+            '伦迪尔', '玛格玛', '伊娃', '科尔顿', '朱厌', '玄鸦', '饕餮',
             '飞廉', '英招', '阵点球', '幻蝎', '地驭', '捍卫者',
             '皇后虫', '灾厄5号',
         ]
-        search_options = ['米字搜索', '十字搜索', '南音传送']
+        search_options = ['南音搜索', '十字搜索', '米字搜索']
         combat_options = ['自动战斗', '孟章（前台）', '雅诺（前台）', '孟章', '雅诺', '吸血鬼', '地缚灵']
         loop_mode_options = ['专注','轮换']
         teleport_options = ['不传送', '海嘉德', '九域', '格网', '洛克哈特']
@@ -45,17 +45,17 @@ class MultiWorldBossTask(BaseQRSLTask):
             '武器键': '2',
 
             'BOSS1选择': '罗贝拉格',
-            'BOSS1搜索模式': '十字搜索',
+            'BOSS1搜索模式': '南音搜索',
             'BOSS1传送': '不传送',
 
             '启用BOSS2': False,
             'BOSS2选择': '罗贝拉格',
-            'BOSS2搜索模式': '十字搜索',
+            'BOSS2搜索模式': '南音搜索',
             'BOSS2传送': '不传送',
 
             '启用BOSS3': False,
             'BOSS3选择': '罗贝拉格',
-            'BOSS3搜索模式': '十字搜索',
+            'BOSS3搜索模式': '南音搜索',
             'BOSS3传送': '不传送',
 
             '提示信息': (
@@ -100,7 +100,7 @@ class MultiWorldBossTask(BaseQRSLTask):
         self.boss_image_map = {
             '罗贝拉格': None, '阿波菲斯': 'Apophis', '急冻机甲': 'CryoLobster',
             '露琪亚': 'Sweetie', '巴巴罗萨': 'Barbarossa', '伦迪尔': 'Lundir',
-            '玛格玛': 'magema', '科尔顿': 'keerdun', '朱厌': 'Zhuyan',
+            '玛格玛': 'magema', '伊娃': 'Eva', '科尔顿': 'keerdun', '朱厌': 'Zhuyan',
             '玄鸦': 'Xuanya', '饕餮': 'taotie', '飞廉': 'Feilian',
             '英招': 'yingzhao', '阵点球': 'Zhendianqiu', '幻蝎': 'huanxie',
             '地驭': 'diyu', '捍卫者': 'hanweizhe', '皇后虫': 'huanghouchong',
@@ -1019,8 +1019,14 @@ class MultiWorldBossTask(BaseQRSLTask):
             self._sleep_with_check(0.5)
         return False
 
+    @staticmethod
+    def _normalize_search_mode(mode):
+        """兼容旧配置：旧版本把「南音搜索」叫「南音传送」。"""
+        return '南音搜索' if mode == '南音传送' else mode
+
     def cross_search(self, search_mode):
-        if search_mode == '南音传送':
+        search_mode = self._normalize_search_mode(search_mode)
+        if search_mode == '南音搜索':
             return self._nanyin_teleport_search()
         elif search_mode == '十字搜索':
             return self._cross_search()
@@ -1337,7 +1343,8 @@ class MultiWorldBossTask(BaseQRSLTask):
         return True
 
     def _search_and_pickup(self, search_mode):
-        if search_mode == '南音传送':
+        search_mode = self._normalize_search_mode(search_mode)
+        if search_mode == '南音搜索':
             success = self._nanyin_teleport_search()
             if not success:
                 self.log_error("南音传送流程失败")
@@ -1511,21 +1518,21 @@ class MultiWorldBossTask(BaseQRSLTask):
             bosses.append({
                 'index': 1,
                 'choice': self.config.get('BOSS1选择', '罗贝拉格'),
-                'search_mode': self.config.get('BOSS1搜索模式', '十字搜索'),
+                'search_mode': self._normalize_search_mode(self.config.get('BOSS1搜索模式', '南音搜索')),
                 'teleport': self.config.get('BOSS1传送', '不传送'),
             })
             if self.config.get('启用BOSS2', False):
                 bosses.append({
                     'index': 2,
                     'choice': self.config.get('BOSS2选择', '罗贝拉格'),
-                    'search_mode': self.config.get('BOSS2搜索模式', '十字搜索'),
+                    'search_mode': self._normalize_search_mode(self.config.get('BOSS2搜索模式', '南音搜索')),
                     'teleport': self.config.get('BOSS2传送', '不传送'),
                 })
             if self.config.get('启用BOSS3', False):
                 bosses.append({
                     'index': 3,
                     'choice': self.config.get('BOSS3选择', '罗贝拉格'),
-                    'search_mode': self.config.get('BOSS3搜索模式', '十字搜索'),
+                    'search_mode': self._normalize_search_mode(self.config.get('BOSS3搜索模式', '南音搜索')),
                     'teleport': self.config.get('BOSS3传送', '不传送'),
                 })
 
