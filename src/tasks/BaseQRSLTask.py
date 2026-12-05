@@ -1,6 +1,8 @@
 import time
+
 from ok import BaseTask, Box, TaskDisabledException
 from src.config import main_page_color_option, chest_threshold_option, key_config_option
+from src.tasks.nanyin_marker import find_nanyin_markers, nanyin_template_usable
 
 
 class BaseQRSLTask(BaseTask):
@@ -14,6 +16,8 @@ class BaseQRSLTask(BaseTask):
     TARGET_CHECK_COORDS = (863, 1028)
     REF_RESOLUTION = (1920, 1080)
     TARGET_CHECK_COLOR = (236, 236, 236)
+    # 南音标记模板不可用的提示只打一次
+    _nanyin_template_warned = False
 
     @property
     def TARGET_COLOR_BGR(self):
@@ -140,6 +144,82 @@ class BaseQRSLTask(BaseTask):
         if raise_if_not_found:
             raise Exception(f"找不到特征 {feature_name}")
         return False
+
+    def find_nanyin_marker(self, frame=None, threshold=0.55, box=None):
+        """找地图上的南音传送标记（金色钥匙+锁），返回 Box 列表（分数高的在前）。
+
+        用「金色掩膜 + masked NCC」只比较图标自身的像素，地图底色/地形/迷雾
+        不参与计算，所以不会像普通模板匹配那样被背景色带偏。
+        找不到、模板缺失、或识别过程出任何异常，都返回空列表，让调用方走
+        原来的"点屏幕中心"兜底，不会打断任务流程。
+        """
+        if frame is None:
+            try:
+                frame = self.next_frame()
+            except Exception as e:
+                self.log_debug(f"南音传送：取帧失败，按未找到处理: {e}")
+                return []
+        if frame is None:
+            return []
+        height, width = frame.shape[:2]
+        offset_x, offset_y = 0, 0
+        search = frame
+        if box is not None:
+            offset_x = max(0, int(box.x))
+            offset_y = max(0, int(box.y))
+            offset_x2 = min(width, offset_x + int(box.width))
+            offset_y2 = min(height, offset_y + int(box.height))
+            if offset_x2 - offset_x < 32 or offset_y2 - offset_y < 32:
+                return []
+            search = frame[offset_y:offset_y2, offset_x:offset_x2]
+        feature = None
+        try:
+            feature = self.get_feature_by_name('nanyintp')
+        except Exception as e:
+            self.log_debug(f"读取 nanyintp 模板失败: {e}")
+        if feature is None and box is None:
+            # 极少数情况下 executor 还没缓存帧，抓一帧再取一次
+            self.next_frame()
+            try:
+                feature = self.get_feature_by_name('nanyintp')
+            except Exception:
+                feature = None
+        template = getattr(feature, 'mat', None)
+        if template is None:
+            return []
+        usable, reason = nanyin_template_usable(template)
+        if not usable:
+            if not self._nanyin_template_warned:
+                self._nanyin_template_warned = True
+                self.log_warning("南音传送：nanyintp 模板不完整，请重新标注整个钥匙图标")
+                self.log_debug(f"南音传送：模板不可用原因 - {reason}")
+            try:
+                return self.find_feature('nanyintp', box=Box(0, 0, width, height), threshold=0.75)
+            except Exception as e:
+                self.log_debug(f"南音传送：旧模板匹配异常，按未找到处理: {e}")
+                return []
+        try:
+            # return_below：没到阈值也把最高分带回来，便于排查识别情况
+            markers = find_nanyin_markers(search, template, threshold=threshold, max_results=3,
+                                   return_below=True)
+        except Exception as e:
+            # 任何异常都按"没找到"处理，让调用方走原来的"点屏幕中心"兜底，
+            # 绝不让识别问题把整个南音流程抛异常打断
+            self.log_debug(f"南音传送：识别异常，按未找到处理: {e}")
+            return []
+        if not markers:
+            return []
+        best = markers[0]
+        if best.score < threshold:
+            self.log_debug(f"南音传送：标记相似度 {best.score:.2f}，低于阈值 {threshold:.2f}")
+            return []
+        if best.partial:
+            self.log_info("南音传送：标记被遮挡，按可见部分定位")
+        else:
+            self.log_info("南音传送：找到地图标记")
+        self.log_debug(f"南音传送：标记相似度 {best.score:.2f}")
+        return [Box(m.x + offset_x, m.y + offset_y, m.w, m.h, m.score, 'nanyintp')
+                for m in markers if m.score >= threshold]
 
     def _execute_atomic_operation(self, operation_func):
         try:

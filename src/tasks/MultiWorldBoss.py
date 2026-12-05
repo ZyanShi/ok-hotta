@@ -13,6 +13,16 @@ class MultiWorldBossTask(BaseQRSLTask):
     BOSS_WHITE_BGR = (255, 255, 255)
     BOSS_COLOR_TOLERANCE = 15
 
+    # 世界BOSS界面里 BOSS 卡片只在底部一条横排，识别只在这条区域做，
+    # 免得匹配到左边那张大立绘或右边的详情面板。比例：(x, y, w, h)
+    BOSS_BAR_BOX = (0.02, 0.75, 0.96, 0.25)
+
+    def _boss_bar_box(self, frame):
+        """BOSS 卡片横排的识别区域（按当前分辨率换算）。"""
+        h, w = frame.shape[:2]
+        x, y, bw, bh = self.BOSS_BAR_BOX
+        return Box(int(w * x), int(h * y), int(w * bw), int(h * bh))
+
     def _pixel_matches(self, pixel, target, tolerance=None):
         """像素是否在目标颜色的容差范围内。"""
         tol = self.BOSS_COLOR_TOLERANCE if tolerance is None else tolerance
@@ -28,7 +38,7 @@ class MultiWorldBossTask(BaseQRSLTask):
 
         boss_options = [
             '罗贝拉格', '阿波菲斯', '急冻机甲', '露琪亚', '巴巴罗萨',
-            '伦迪尔', '玛格玛', '伊娃', '科尔顿', '朱厌', '玄鸦', '饕餮',
+            '伦迪尔', '玛格玛', '伊娃', '科尔顿', '朱厌', '玄鸦', '饕餮', '刑天',
             '飞廉', '英招', '阵点球', '幻蝎', '地驭', '捍卫者',
             '皇后虫', '灾厄5号',
         ]
@@ -101,7 +111,7 @@ class MultiWorldBossTask(BaseQRSLTask):
             '罗贝拉格': None, '阿波菲斯': 'Apophis', '急冻机甲': 'CryoLobster',
             '露琪亚': 'Sweetie', '巴巴罗萨': 'Barbarossa', '伦迪尔': 'Lundir',
             '玛格玛': 'magema', '伊娃': 'Eva', '科尔顿': 'keerdun', '朱厌': 'Zhuyan',
-            '玄鸦': 'Xuanya', '饕餮': 'taotie', '飞廉': 'Feilian',
+            '玄鸦': 'Xuanya', '饕餮': 'taotie', '刑天': 'xingtian', '飞廉': 'Feilian',
             '英招': 'yingzhao', '阵点球': 'Zhendianqiu', '幻蝎': 'huanxie',
             '地驭': 'diyu', '捍卫者': 'hanweizhe', '皇后虫': 'huanghouchong',
             '灾厄5号': 'zaiewuhao',
@@ -223,20 +233,19 @@ class MultiWorldBossTask(BaseQRSLTask):
             self.log_info(f"BOSS选择为 [{boss_choice}]，无需额外操作")
             return True
 
-        def _make_full_box():
+        def _make_boss_bar_box():
             frame = self.next_frame()
             if frame is None:
                 return None
-            h, w = frame.shape[:2]
-            return Box(0, 0, w, h)
+            return self._boss_bar_box(frame)
 
         def _try_find_and_click(tag=""):
-            full_box = _make_full_box()
-            if full_box is None:
+            bar_box = _make_boss_bar_box()
+            if bar_box is None:
                 self.log_error(f"BOSS选择{tag}：无法获取屏幕帧")
                 return False
-            self.log_info(f"BOSS选择为 [{boss_choice}]，全屏等待图片 [{image_name}]{tag}（超时1秒）")
-            found_box = self.wait_feature(image_name, time_out=1, raise_if_not_found=False, box=full_box)
+            self.log_info(f"BOSS选择为 [{boss_choice}]，在BOSS列表中等待图片 [{image_name}]{tag}（超时1秒）")
+            found_box = self.wait_feature(image_name, time_out=1, raise_if_not_found=False, box=bar_box)
             if found_box:
                 self.log_info(f"找到并点击 [{image_name}]{tag}")
                 self._click_box_safe(found_box)
@@ -875,7 +884,7 @@ class MultiWorldBossTask(BaseQRSLTask):
         self.send_key('m')
         self._sleep_with_check(2)
 
-        self.log_info("等待地图标记，超时2秒，阈值0.75")
+        self.log_info("等待地图标记，超时2秒")
         start_time = time.time()
         nanyin_box = None
         while time.time() - start_time < 2:
@@ -884,9 +893,7 @@ class MultiWorldBossTask(BaseQRSLTask):
             if frame is None:
                 self._sleep_with_check(0.5)
                 continue
-            h, w = frame.shape[:2]
-            full_box = Box(0, 0, w, h)
-            results = self.find_feature('nanyintp', box=full_box, threshold=0.75)
+            results = self.find_nanyin_marker(frame)
             if results:
                 nanyin_box = results[0]
                 break
