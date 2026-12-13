@@ -9,7 +9,8 @@ key_config_option = ConfigOption('游戏按键配置', {
     '技能键': 'e',
     '源器键1': 'x',
     '源器键2': 'c',
-}, description='游戏技能按键')
+    '武器键': '2',
+}, description='游戏技能按键，含切武器键（全局，供各任务引用）')
 
 # ====== 新增：主页面识别配置 ======
 main_page_color_option = ConfigOption('主页面识别', {
@@ -18,7 +19,7 @@ main_page_color_option = ConfigOption('主页面识别', {
 
 # ====== 新增：宝箱识别配置 ======
 chest_threshold_option = ConfigOption('宝箱识别', {
-    '宝箱阈值': '0.7',
+    '宝箱阈值': '0.6',
 }, description='宝箱识别阈值，填空输入 0~1 之间的小数')
 
 
