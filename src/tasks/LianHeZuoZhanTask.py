@@ -9,8 +9,8 @@ from src.tasks.BaseQRSLTask import BaseQRSLTask
 class LianHeZuoZhanTask(BaseQRSLTask):
     """联合作战自动化任务"""
 
-    # chest1~chest5 是真正的宝箱，阈值统一由 BaseQRSLTask.CHEST_THRESHOLD 提供（默认 0.75）
-    CHEST_NAMES = ['chest1', 'chest2', 'chest3', 'chest4', 'chest5']
+    # chest1~chest4 是真正的宝箱，阈值统一由 BaseQRSLTask.CHEST_THRESHOLD 提供（默认 0.6）
+    CHEST_NAMES = ['chest1', 'chest2', 'chest3', 'chest4']
 
     # 自动战斗模式下，源器1+源器2 同时按的间隔（秒）
     AUTO_COMBAT_SOURCE_INTERVAL = 30.5
@@ -19,6 +19,13 @@ class LianHeZuoZhanTask(BaseQRSLTask):
     # 画面里形状/明暗相近的暗色块就能过线，导致“发现宝箱”其实不是宝箱。
     # 这里改走全局“宝箱阈值”配置，并强制不低于该下限。
     OPENED_CHEST_MIN_THRESHOLD = 0.85
+
+    # 战斗结束判定：BOSS 血条/提示在屏幕底部中央的白点（和多世界BOSS 第三个点一致）。
+    # 这个点"曾经亮过、后来消失"才算战斗结束，避免刚进副本、BOSS 还没刷出来就误判。
+    COMBAT_UI_POINT = (758, 975)
+    COMBAT_UI_WHITE_BGR = (255, 255, 255)
+    COMBAT_UI_WHITE_TOLERANCE = 15
+    COMBAT_UI_CONFIRM_DELAY = 1.0
 
     # 操作选项 -> 按键映射
     OPERATION_KEYS = {
@@ -117,7 +124,7 @@ class LianHeZuoZhanTask(BaseQRSLTask):
         """'opened chest' 的识别阈值：读全局“宝箱阈值”，但不低于 OPENED_CHEST_MIN_THRESHOLD。"""
         try:
             cfg = self.get_global_config(chest_threshold_option)
-            return max(float(cfg.get('宝箱阈值', 0.75)), self.OPENED_CHEST_MIN_THRESHOLD)
+            return max(float(cfg.get('宝箱阈值', 0.6)), self.OPENED_CHEST_MIN_THRESHOLD)
         except Exception:
             return self.OPENED_CHEST_MIN_THRESHOLD
 
@@ -181,24 +188,59 @@ class LianHeZuoZhanTask(BaseQRSLTask):
     def _is_opened_chest_visible(self):
         return self.find_one('opened chest', threshold=self.OPENED_CHEST_THRESHOLD) is not None
 
+    def _is_combat_ui_visible(self, frame=None):
+        """BOSS 血条/提示是否还在（屏幕底部中央的白点）。
+
+        传 frame 就只看这一帧（二次确认时用新抓的帧）；不传则用当前缓存帧。
+        取不到帧时按“还在战斗”处理：宁可多打一会儿，也不要误判结束跑去搜箱。
+        """
+        if frame is None:
+            frame = self.frame
+            if frame is None:
+                return True
+        h, w = frame.shape[:2]
+        x = int(self.COMBAT_UI_POINT[0] * w / self.REF_RESOLUTION[0])
+        y = int(self.COMBAT_UI_POINT[1] * h / self.REF_RESOLUTION[1])
+        if x >= w or y >= h:
+            return True
+        pixel = frame[y, x]
+        return all(abs(int(pixel[i]) - self.COMBAT_UI_WHITE_BGR[i]) <= self.COMBAT_UI_WHITE_TOLERANCE
+                   for i in range(3))
+
     # ---------- 活力开箱：OCR检测"开启"字 ----------
 
-    def _approach_chest_with_ocr(self, max_walk_time=60):
-        target_chest = self.wait_any_chest(time_out=30)
-        if target_chest is None:
-            self.log_error("无法获取宝箱")
-            return False
+    def _ocr_kaiqi(self):
+        """扫一次屏幕右侧的“开启”文字，命中返回文本，否则返回 None。"""
+        x1, y1 = self._get_scaled_coordinates(1110, 520)
+        x2, y2 = self._get_scaled_coordinates(1280, 575)
+        ocr_box = Box(x1, y1, width=x2 - x1, height=y2 - y1)
+        try:
+            results = self.ocr(box=ocr_box, target_height=540)
+        except Exception as e:
+            self.log_debug(f"OCR检测异常: {e}")
+            return None
+        for box in results or []:
+            text = box.name.strip()
+            if '开启' in text:
+                return text
+        return None
+
+    def _approach_chest_with_ocr(self, max_walk_time=60, target_chest=None):
+        locked_chest_type = None
+        if target_chest is not None:
+            # 十字搜索已经给了坐标：直接锁定这个宝箱，不再等图标
+            locked_chest_type = getattr(target_chest, 'name', None)
+        else:
+            target_chest = self.wait_any_chest(time_out=30)
+            if target_chest is None:
+                self.log_error("无法获取宝箱")
+                return False
 
         start_time = time.time()
         chest_disappear_count = 0
         last_key_press_time = 0
         key_press_interval = 0.15
-        locked_chest_type = None
         last_ocr_time = 0
-
-        x1, y1 = self._get_scaled_coordinates(1110, 520)
-        x2, y2 = self._get_scaled_coordinates(1280, 575)
-        ocr_box = Box(x1, y1, width=x2 - x1, height=y2 - y1)
 
         try:
             while time.time() - start_time < max_walk_time:
@@ -206,16 +248,11 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                 current_time = time.time()
 
                 if current_time - last_ocr_time >= 0.5:
-                    try:
-                        ocr_results = self.ocr(box=ocr_box, target_height=540)
-                        if ocr_results:
-                            for box in ocr_results:
-                                if '开启' in box.name.strip():
-                                    self.log_info(f"检测到开启文字：{box.name.strip()}")
-                                    return True
-                    except Exception as e:
-                        self.log_debug(f"OCR检测异常: {e}")
                     last_ocr_time = current_time
+                    text = self._ocr_kaiqi()
+                    if text:
+                        self.log_info(f"检测到开启文字：{text}")
+                        return True
 
                 if current_time - last_key_press_time < key_press_interval:
                     self.sleep(0.05)
@@ -270,11 +307,48 @@ class LianHeZuoZhanTask(BaseQRSLTask):
             self.log_error(f"接近宝箱 OCR 异常：{e}")
             return False
 
+    def _finish_vitality_open(self):
+        """活力开箱：按 F，再点界面上的“开启”按钮。"""
+        self.send_key_safe('f', down_time=0.1)
+        self.sleep(1)
+        click_x, click_y = self._get_scaled_coordinates(1270, 580)
+        self._click_safe(click_x, click_y, after_sleep=3)
+        self.log_info("开箱完成")
+
+    def _pickup_chest_vitality(self, chest_box=None, max_retries=3, walk_time=60):
+        """活力开箱：接近 → 停稳 1 秒 → 复核“开启” → 没有就重新找宝箱再接近。
+
+        对齐多世界BOSS 的 _phase_chest_pickup：最多 3 轮，任一轮停稳后仍看到“开启”就开箱。
+        停稳后先看一眼 opened chest：已经被自动战斗开掉的情况直接算完成。
+        """
+        target = chest_box
+        for attempt in range(1, max_retries + 1):
+            if not self._approach_chest_with_ocr(max_walk_time=walk_time, target_chest=target):
+                self.log_error(f"接近宝箱失败（第{attempt}/{max_retries}次）")
+            else:
+                self._sleep_with_check(1)          # 停稳 1 秒再复核
+                if self._is_opened_chest_visible():
+                    self.log_info("停稳后检测到宝箱已打开，跳过开箱")
+                    return True
+                text = self._ocr_kaiqi()
+                if text:
+                    self.log_info(f"停稳后确认开启文字：{text}")
+                    self._finish_vitality_open()
+                    return True
+                self.log_info(f"停稳后没有看到开启，重新接近宝箱（第{attempt}/{max_retries}次）")
+
+            target = self._reacquire_chest()
+            if target is not None:
+                self.log_debug(f"重新获取到宝箱 {target.name}")
+
+        self.log_error(f"接近 {max_retries} 次仍未检测到开启，放弃本次开箱")
+        return False
+
     # ---------- 孟章（前台）线程 ----------
 
     def _mengzhang_front_combat_loop(self, stop_event, center=None):
         """线程启动后先单击左键一次（在循环前面），本线程循环：
-        技能键 → 等1.5s → 源器1 → 技能键 → 等3s → 长按左键60s → 源器2 → 等15.2s。
+        技能键 → 等1.5s → 源器1 → 技能键 → 武器键 → 等3s → 长按左键60s → 源器2 → 等15.2s。
 
         center 由主线程提前算好传入：新线程自己截图会和主线程的宝箱检测抢资源，
         可能连续失败好几秒（日志里的 got no frame!），导致按 x 前出现明显延迟。
@@ -303,12 +377,16 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                 if stop_event.is_set():
                     break
 
-                # 按源器1，紧接着按技能键，然后等 3 秒
+                # 按源器1、技能键、武器键，然后等 3 秒
                 source1_key = self._source_key
                 self.log_info(f"孟章（前台）：按源器1 [{source1_key}]")
                 self.send_key(source1_key)
-                self.log_info(f"孟章（前台）：按技能键 [{skill_key}]，等待3秒")
+                self.log_info(f"孟章（前台）：按技能键 [{skill_key}]")
                 self.send_key(skill_key)
+
+                weapon_key = self._weapon_key
+                self.log_info(f"孟章（前台）：按武器键 [{weapon_key}]，等待3秒")
+                self.send_key(weapon_key)
 
                 start = time.time()
                 while time.time() - start < 3:
@@ -394,11 +472,11 @@ class LianHeZuoZhanTask(BaseQRSLTask):
     # ---------- 十字搜索：寻找宝箱 ----------
 
     def _cross_search_chest(self):
-        """十字移动的同时检测 chest1~chest5，找到就返回 (名称, Box)，否则返回 None。
+        """十字移动的同时检测 chest1~chest4，找到就返回 (名称, Box)，否则返回 None。
 
         移动序列和多世界BOSS的十字搜索一致；检测只看单帧，不做二次确认。
         """
-        self.log_info("启动十字搜索，检测 chest1~chest5")
+        self.log_info("启动十字搜索，检测 chest1~chest4")
         found_event = threading.Event()
         stop_event = threading.Event()
         found_chest = [None]
@@ -543,6 +621,8 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                 start_time = time.time()
                 found_opened_chest = False
                 found_unopened_chest = False
+                combat_ended = False        # 白点曾亮过又消失 → 提前结束战斗
+                seen_combat_ui = False
                 chest_box = None
                 chest_name = None
 
@@ -580,7 +660,7 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                             found_opened_chest = True
                             break
 
-                        # 2. chest1~chest5
+                        # 2. chest1~chest4
                         name, box = self._find_chest_stable()
                         if box is not None:
                             chest_name = name
@@ -588,6 +668,19 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                             self.log_info(f"检测到未打开的宝箱：{name}")
                             found_unopened_chest = True
                             break
+
+                        # 3. 战斗结束：BOSS 血条/提示的白点消失（二次确认）
+                        if self._is_combat_ui_visible():
+                            seen_combat_ui = True
+                        elif seen_combat_ui:
+                            self.log_info(f"BOSS 提示白点消失，{self.COMBAT_UI_CONFIRM_DELAY}秒后二次确认")
+                            self._sleep_with_check(self.COMBAT_UI_CONFIRM_DELAY)
+                            if self._is_combat_ui_visible(self.next_frame()):
+                                self.log_debug("二次确认未通过（白点又出现），继续战斗")
+                            else:
+                                self.log_info("二次确认通过，战斗提前结束，转入后续流程")
+                                combat_ended = True
+                                break
 
                         self.sleep(0.5)
                 finally:
@@ -626,16 +719,9 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                     remaining_time = chest_timeout - (time.time() - start_time)
 
                     if use_vitality:
-                        self.log_info("活力开箱模式，OCR 检测开启")
-                        success = self._approach_chest_with_ocr(max_walk_time=remaining_time)
-                        if success:
-                            self.send_key_safe('f', down_time=0.1)
-                            self.sleep(1)
-                            click_x, click_y = self._get_scaled_coordinates(1270, 580)
-                            self._click_safe(click_x, click_y, after_sleep=3)
-                            self.log_info("开箱完成")
-                        else:
-                            self.log_error("接近宝箱失败")
+                        self.log_info("活力开箱模式：接近 → 停稳复核，最多 3 轮")
+                        if not self._pickup_chest_vitality(max_retries=3):
+                            self.log_error("活力开箱失败")
                     else:
                         success = self.approach_chest(max_walk_time=remaining_time)
                         if success:
@@ -643,8 +729,11 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                         else:
                             self.log_error("打开宝箱失败")
                 else:
-                    self.log_error(f"{chest_timeout}秒内未找到宝箱")
-                    # 超时后、退出副本前：可选执行一次十字搜索，找宝箱（chest1~chest5）
+                    if combat_ended:
+                        self.log_info("战斗已结束但视野内没有宝箱，转入后续流程")
+                    else:
+                        self.log_error(f"{chest_timeout}秒内未找到宝箱")
+                    # 战斗结束/超时后、退出副本前：可选执行一次十字搜索，找宝箱（chest1~chest4）
                     if self.config.get('十字搜索', True):
                         # 孟章模式是手动战斗，进十字搜索前先开自动战斗；
                         # 自动战斗模式本来就在打，不用再点
@@ -655,13 +744,18 @@ class LianHeZuoZhanTask(BaseQRSLTask):
                         self.log_info("执行十字搜索，寻找宝箱")
                         found = self._cross_search_chest()
                         if found is not None:
-                            found_name, _ = found
+                            found_name, found_box = found
                             self.log_info(f"十字搜索发现宝箱 {found_name}，开始接近")
-                            # 自动战斗已开启，走近后游戏会自动开箱，这里只需要接近
-                            if self.approach_chest(max_walk_time=60):
-                                self.log_info("宝箱已打开")
+                            if use_vitality:
+                                self.log_info("活力开箱模式：接近 → 停稳复核，最多 3 轮")
+                                if not self._pickup_chest_vitality(chest_box=found_box, max_retries=3):
+                                    self.log_error("活力开箱失败")
                             else:
-                                self.log_error("接近宝箱失败")
+                                # 自动战斗已开启，走近后游戏会自动开箱，这里只需要接近
+                                if self.approach_chest(max_walk_time=60):
+                                    self.log_info("宝箱已打开")
+                                else:
+                                    self.log_error("接近宝箱失败")
                         else:
                             self.log_info("十字搜索未发现宝箱，退出副本重试")
                     else:

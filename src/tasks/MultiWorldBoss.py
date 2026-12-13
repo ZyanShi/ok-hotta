@@ -52,10 +52,8 @@ class MultiWorldBossTask(BaseQRSLTask):
             '前进时间': 2000,
             '等待超时': 60,
             '战斗方式': '自动战斗',
-            '武器键': '2',
 
-            'BOSS1选择': '罗贝拉格',
-            'BOSS1搜索模式': '南音搜索',
+            'BOSS1选择': '罗贝拉格',            'BOSS1搜索模式': '南音搜索',
             'BOSS1传送': '不传送',
 
             '启用BOSS2': False,
@@ -73,6 +71,7 @@ class MultiWorldBossTask(BaseQRSLTask):
                 "\\Local\\Hotta\\Saved\\Config\\WindowsNoEditor，找到GameUserSettings.ini文件，"
                 "推荐将AutoCombatSearchRange的值设置为3000。"
                 "南音传送需要将锚点锁定。"
+                "切武器键已改为全局设置，请在「设置 → 游戏按键配置」里修改。"
             ),
         })
 
@@ -81,7 +80,6 @@ class MultiWorldBossTask(BaseQRSLTask):
             '前进时间': '进入战斗后按 W 前进的持续时间（毫秒）',
             '等待超时': '等待BOSS刷新的超时时间（秒）',
             '战斗方式': '选择战斗模式',
-            '武器键': '切换武器按键',
 
             'BOSS1选择': '选择第一个BOSS',
             'BOSS1搜索模式': '宝箱搜索方式',
@@ -287,7 +285,7 @@ class MultiWorldBossTask(BaseQRSLTask):
         self.send_key_safe('w', down_time=forward_time)
 
         # 前进结束后再切武器：按完等 0.5 秒让切换动作生效，然后再启动战斗
-        weapon_key = self.config.get('武器键', '2')
+        weapon_key = self._weapon_key
         self.log_info(f"切换武器，按武器键 [{weapon_key}]")
         self.send_key(weapon_key)
         self._sleep_with_check(0.5)
@@ -433,7 +431,7 @@ class MultiWorldBossTask(BaseQRSLTask):
                 self.send_key(source1_key)
                 self.log_info(f"孟章：按技能键 ({skill_key})")
                 self.send_key(skill_key)
-                weapon_key = self.config.get('武器键', '2')
+                weapon_key = self._weapon_key
                 self.log_info(f"孟章：按武器键 ({weapon_key})，等待3秒")
                 self.send_key(weapon_key)
                 if self._wait_event(3, *stop_args, generation=generation):
@@ -526,7 +524,7 @@ class MultiWorldBossTask(BaseQRSLTask):
                 self.send_key(source1_key)
                 self.log_info(f"孟章（前台）：按技能键 ({skill_key})")
                 self.send_key(skill_key)
-                weapon_key = self.config.get('武器键', '2')
+                weapon_key = self._weapon_key
                 self.log_info(f"孟章（前台）：按武器键 ({weapon_key})，等待3秒")
                 self.send_key(weapon_key)
                 if self._wait_event(3, *stop_args, generation=generation):

@@ -8,7 +8,7 @@ from src.tasks.nanyin_marker import find_nanyin_markers, nanyin_template_usable
 class BaseQRSLTask(BaseTask):
     """QRSL游戏专用基础任务类"""
 
-    CHEST_NAMES = ['chest1', 'chest2', 'chest3', 'chest4', 'chest5']
+    CHEST_NAMES = ['chest1', 'chest2', 'chest3', 'chest4']
     ENTER_TEAM_COORDS = (1900, 320)
     AUTO_COMBAT_COORDS = (1160, 930)
     EXIT_CHECK_COORDS = (267, 65)
@@ -34,12 +34,11 @@ class BaseQRSLTask(BaseTask):
 
     @property
     def CHEST_THRESHOLD(self):
-        """动态读取 chest1~chest5 的识别阈值，UI修改后即时生效，默认 0.75"""
         try:
             cfg = self.get_global_config(chest_threshold_option)
-            return float(cfg.get('宝箱阈值', 0.75))
+            return float(cfg.get('宝箱阈值', 0.6))
         except Exception:
-            return 0.75
+            return 0.6
 
     def _get_scaled_coordinates(self, ref_x, ref_y):
         frame = self.frame
@@ -130,6 +129,20 @@ class BaseQRSLTask(BaseTask):
     @property
     def _skill_key(self):
         return self._get_skill_key()
+
+    def _get_weapon_key(self):
+        """切武器键，统一走全局「游戏按键配置」，默认 '2'；空值也回落到默认。"""
+        try:
+            key = self.get_global_config(key_config_option).get('武器键', '2')
+            key = '' if key is None else str(key).strip()
+            return key or '2'
+        except Exception:
+            self.log_debug("读取全局武器键失败，使用默认值 '2'")
+            return '2'
+
+    @property
+    def _weapon_key(self):
+        return self._get_weapon_key()
 
     def _wait_and_click_feature(self, feature_name, timeout, after_sleep=0, box=None, raise_if_not_found=False):
         """等待特征图片出现并点击；超时返回 False，raise_if_not_found=True 时抛异常。"""
